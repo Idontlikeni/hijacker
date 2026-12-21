@@ -1,92 +1,89 @@
-#include "pipewire/context.h"
-#include "pipewire/core.h"
+// #include "pipewire/context.h"
+// #include "pipewire/core.h"
+// #include "pipewire/main-loop.h"
+// #include "pipewire/proxy.h"
+// #include "pipewire/version.h"
+// #include "spa/utils/hook.h"
+#include "pipewire/keys.h"
 #include "pipewire/main-loop.h"
-#include "pipewire/proxy.h"
-#include "pipewire/version.h"
-#include "spa/utils/hook.h"
+#include "pipewire/properties.h"
+#include "pipewire/stream.h"
+#include "pipewire/utils.h"
+#include "spa/param/audio/raw-utils.h"
+#include "spa/param/audio/raw.h"
+#include "spa/param/param.h"
+#include "spa/pod/builder.h"
+#include "spa/pod/pod.h"
 #include <stdio.h>
+
+#include <math.h>
+#include <spa/param/audio/format-utils.h>
 #include <pipewire/pipewire.h>
 
-struct roundtrip_data {
-	int pending;
+#define M_PI_M2 ( M_PI + M_PI )
+
+#define DEFAULT_RATE			44100
+#define DEFAULT_CHANNELS	2
+#define DEFAULT_VOLUME		0.7
+
+struct data {
 	struct pw_main_loop *loop;
+	struct pw_stream *stream;
+	double accumulator;
 };
 
-static void on_core_done(void *data, uint32_t id, int seq)
+/* [on_process] */
+static void on_process(void *userdata)
 {
-	struct roundtrip_data *d = data;
-
-	if(id == PW_ID_CORE && seq == d->pending)
-		pw_main_loop_quit(d->loop);
+	struct data *data = userdata;
+	struct pw_buffer *b;
+	struct spa_buffer *buf;
+	int i, c, n_frames, stride;
+	int16_t *dst, val;
 }
 
-static void roundtrip(struct pw_core *core, struct pw_main_loop *loop)
-{
-	static const struct pw_core_events core_events = {
-		PW_VERSION_CORE_EVENTS,
-		.done = on_core_done,
-	};
+/* [on_process] */
 
-	struct roundtrip_data d = { .loop = loop };
-	struct spa_hook core_listener;
-	int err;
-
-	pw_core_add_listener(core, &core_listener, &core_events, &d);
-
-	d.pending = pw_core_sync(core, PW_ID_CORE, 0);
-
-	if((err = pw_main_loop_run(loop)) < 0)
-		printf("main_loop_run error:%d!\n", err);
-
-	spa_hook_remove(&core_listener);
-}
-
-static void registry_event_global(void *data, uint32_t id,
-								uint32_t permissions, const char *type, uint32_t version,
-								const struct spa_dict *props)
-{
-	printf("object: id:%u type:%s/%d\n", id, type, version);
-}
-
-static const struct pw_registry_events registry_events = {
-	PW_VERSION_REGISTRY_EVENTS, // You can do this??
-	.global = registry_event_global, // what the fuck is this?
+static const struct pw_stream_events stream_events = {
+	PW_VERSION_STREAM_EVENTS,
+	.process = on_process,
 };
 
 int main(int argc, char *argv[]) {
-	struct pw_main_loop *loop;
-	struct pw_context *context;
-	struct pw_core *core;
-	struct pw_registry *registry;
-	struct spa_hook registry_listener;
+	struct data data = {0, };
+	const struct spa_pod *params[1];
+	uint8_t buffer[1024];
+	struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
 
 	pw_init(&argc, &argv);
 
-	loop = pw_main_loop_new(NULL /* properties */);
-	context = pw_context_new(pw_main_loop_get_loop(loop), 
-														NULL /* properties */, 
-														0		 /* user_data size*/);
+	data.loop = pw_main_loop_new(NULL);
 
-	core = pw_context_connect(context, // This is proxy
-														NULL	/* properties */, 
-														0			/* user_data size */);
+	data.stream = pw_stream_new_simple(
+									pw_main_loop_get_loop(data.loop),
+									"audio-src",
+									pw_properties_new(
+														PW_KEY_MEDIA_TYPE, "Audio",
+														PW_KEY_MEDIA_CATEGORY, "Playback",
+														PW_KEY_MEDIA_ROLE, "Music",
+														NULL),
+									&stream_events,
+									&data);
 
-	registry = pw_core_get_registry(core, PW_VERSION_REGISTRY, 
-														0 /* user_data size */);	// and this is proxy
-																											// Everything is proxy ig
+	params[0] = spa_format_audio_raw_build(&b, SPA_PARAM_EnumFormat, 
+									&SPA_AUDIO_INFO_RAW_INIT(
+										.format =		SPA_AUDIO_FORMAT_S16,
+										.channels = DEFAULT_CHANNELS,
+										.rate =			DEFAULT_RATE));
 
-	pw_registry_add_listener(registry, &registry_listener, &registry_events, NULL);
+	pw_stream_connect(data.stream,
+										PW_DIRECTION_OUTPUT,
+										PW_ID_ANY,
+										PW_STREAM_FLAG_AUTOCONNECT |
+										PW_STREAM_FLAG_MAP_BUFFERS |
+										PW_STREAM_FLAG_RT_PROCESS,
+										params, 1);
 
-	roundtrip(core, loop);
-
-	pw_proxy_destroy((struct pw_proxy*)registry);
-	pw_core_disconnect(core);
-	pw_context_destroy(context);
-	pw_main_loop_destroy(loop);
-
-	// fprintf(stdout, "Compiled with libpipewire %s\n"
-	// 								"Linked with libpipewire %s\n",
-	// 								pw_get_headers_version(),
-	// 								pw_get_library_version());
+	pw_main_loop_run(data.loop);
 	return 0;
 }
