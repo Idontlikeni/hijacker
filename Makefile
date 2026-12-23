@@ -5,7 +5,7 @@ CFLAGS += $(shell pkg-config --cflags libpipewire-0.3)
 LDLIBS += $(shell pkg-config --libs libpipewire-0.3)
 
 INCLUDES = -I./include
-# LIBS = -lSDL3 -ldl
+LIBS = -lm
 
 TARGET = main
 SRCS = main.c
@@ -13,7 +13,7 @@ SRCS = main.c
 all: $(TARGET)
 
 $(TARGET): $(SRCS)
-	$(CC) $(CFLAGS) $(SRCS) -o $(TARGET) $(LDLIBS)
+	$(CC) $(CFLAGS) $(SRCS) -o $(TARGET) $(LIBS) $(LDLIBS)
 
 run: $(TARGET)
 	./$(TARGET)

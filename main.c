@@ -1,22 +1,5 @@
-// #include "pipewire/context.h"
-// #include "pipewire/core.h"
-// #include "pipewire/main-loop.h"
-// #include "pipewire/proxy.h"
-// #include "pipewire/version.h"
-// #include "spa/utils/hook.h"
-#include "pipewire/keys.h"
-#include "pipewire/main-loop.h"
-#include "pipewire/properties.h"
-#include "pipewire/stream.h"
-#include "pipewire/utils.h"
-#include "spa/param/audio/raw-utils.h"
-#include "spa/param/audio/raw.h"
-#include "spa/param/param.h"
-#include "spa/pod/builder.h"
-#include "spa/pod/pod.h"
-#include <stdio.h>
-
 #include <math.h>
+#include <stdio.h>
 #include <spa/param/audio/format-utils.h>
 #include <pipewire/pipewire.h>
 
@@ -40,6 +23,36 @@ static void on_process(void *userdata)
 	struct spa_buffer *buf;
 	int i, c, n_frames, stride;
 	int16_t *dst, val;
+
+	if ((b = pw_stream_dequeue_buffer(data->stream)) == NULL) {
+		pw_log_warn("out of buffers: %m");
+		return;
+	}
+
+	buf = b->buffer;
+	if ((dst = buf->datas[0].data) == NULL)
+		return;
+
+	stride = sizeof(int16_t) * DEFAULT_CHANNELS;
+	n_frames = buf->datas[0].maxsize / stride;
+	if (b->requested)
+		n_frames = SPA_MIN(b->requested, n_frames);
+
+	for (i = 0; i < n_frames; i++) {
+		data->accumulator += M_PI_M2 * 440 / DEFAULT_RATE;
+		if(data->accumulator >= M_PI_M2)
+			data->accumulator -= M_PI_M2;
+
+		val = sin(data->accumulator) * DEFAULT_VOLUME * 32767.0;
+		for (c = 0; c < DEFAULT_CHANNELS; c++)
+			*dst++ = val;
+	}
+
+	buf->datas[0].chunk->offset = 0;
+	buf->datas[0].chunk->stride = stride;
+	buf->datas[0].chunk->size = n_frames * stride;
+
+	pw_stream_queue_buffer(data->stream, b);
 }
 
 /* [on_process] */
@@ -85,5 +98,9 @@ int main(int argc, char *argv[]) {
 										params, 1);
 
 	pw_main_loop_run(data.loop);
+
+	pw_stream_destroy(data.stream);
+	pw_main_loop_destroy(data.loop);
+
 	return 0;
 }
